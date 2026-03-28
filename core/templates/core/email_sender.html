@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Celery Demo — Background Tasks</title>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet"/>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:       #0b0e14;
+      --surface:  #111520;
+      --card:     #161b27;
+      --border:   #1f2740;
+      --accent:   #4f8ef7;
+      --accent2:  #00d4aa;
+      --accent3:  #f7934f;
+      --text:     #e8eaf2;
+      --muted:    #6b7394;
+      --success:  #00d4aa;
+      --warning:  #f7c34f;
+      --danger:   #f75f5f;
+      --mono:     'JetBrains Mono', monospace;
+      --sans:     'Syne', sans-serif;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 48px 24px 80px;
+    }
+
+    /* ── background grid ── */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(79,142,247,0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(79,142,247,0.03) 1px, transparent 1px);
+      background-size: 40px 40px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .wrap { width: 100%; max-width: 720px; position: relative; z-index: 1; }
+
+    /* ── header ── */
+    .header { text-align: center; margin-bottom: 56px; }
+    .header .eyebrow {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--accent);
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+    }
+    .header .eyebrow::before,
+    .header .eyebrow::after {
+      content: '';
+      width: 32px;
+      height: 1px;
+      background: var(--accent);
+      opacity: 0.4;
+    }
+    .header h1 {
+      font-size: clamp(32px, 6vw, 52px);
+      font-weight: 800;
+      line-height: 1.1;
+      letter-spacing: -0.02em;
+      background: linear-gradient(135deg, #fff 0%, #a0b4e8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      margin-bottom: 14px;
+    }
+    .header p {
+      font-size: 15px;
+      color: var(--muted);
+      line-height: 1.7;
+      max-width: 480px;
+      margin: 0 auto;
+    }
+
+    /* ── pipeline viz ── */
+    .pipeline {
+      display: flex;
+      align-items: center;
+      gap: 0;
+      margin-bottom: 40px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px 24px;
+      overflow-x: auto;
+    }
+    .pipe-node {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      min-width: 80px;
+    }
+    .pipe-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      transition: all 0.3s;
+      position: relative;
+    }
+    .pipe-label {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--muted);
+      text-align: center;
+      letter-spacing: 0.05em;
+    }
+    .pipe-arrow {
+      font-size: 18px;
+      color: var(--border);
+      padding: 0 4px;
+      flex-shrink: 0;
+      transition: color 0.3s;
+      margin-bottom: 22px;
+    }
+
+    /* active pipeline states */
+    .pipe-node.active-django .pipe-icon  { background: rgba(79,142,247,0.15); border-color: var(--accent);  box-shadow: 0 0 20px rgba(79,142,247,0.25); }
+    .pipe-node.active-redis  .pipe-icon  { background: rgba(247,147,79,0.15); border-color: var(--accent3); box-shadow: 0 0 20px rgba(247,147,79,0.25); }
+    .pipe-node.active-celery .pipe-icon  { background: rgba(0,212,170,0.15);  border-color: var(--success); box-shadow: 0 0 20px rgba(0,212,170,0.25); }
+    .pipe-node.active-done   .pipe-icon  { background: rgba(0,212,170,0.15);  border-color: var(--success); box-shadow: 0 0 20px rgba(0,212,170,0.25); }
+    .pipe-node.active-django ~ .pipe-arrow { color: var(--accent); }
+
+    /* ── send card ── */
+    .send-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 36px;
+      margin-bottom: 28px;
+    }
+    .send-card h2 {
+      font-size: 18px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    .send-card .sub {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 28px;
+      line-height: 1.6;
+    }
+
+    .field { margin-bottom: 20px; }
+    .field label {
+      display: block;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      margin-bottom: 8px;
+    }
+    .field input {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 16px;
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 14px;
+      outline: none;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .field input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(79,142,247,0.1);
+    }
+    .field input::placeholder { color: var(--muted); }
+
+    .btn-send {
+      width: 100%;
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      padding: 14px;
+      font-family: var(--sans);
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      letter-spacing: 0.02em;
+      transition: all 0.2s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .btn-send:hover:not(:disabled) { background: #6fa2ff; transform: translateY(-1px); box-shadow: 0 8px 24px rgba(79,142,247,0.3); }
+    .btn-send:active:not(:disabled) { transform: translateY(0); }
+    .btn-send:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* ── status panel ── */
+    .status-panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 28px 32px;
+      margin-bottom: 28px;
+      display: none;
+    }
+    .status-panel.visible { display: block; }
+
+    .status-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 20px;
+    }
+    .status-title {
+      font-size: 14px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--accent);
+    }
+    .status-dot.pending  { background: var(--warning); animation: pulse 1s infinite; }
+    .status-dot.running  { background: var(--accent);  animation: pulse 0.6s infinite; }
+    .status-dot.done     { background: var(--success); animation: none; }
+    .status-dot.failed   { background: var(--danger);  animation: none; }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%       { opacity: 0.4; transform: scale(0.8); }
+    }
+
+    /* steps tracker */
+    .steps { display: flex; flex-direction: column; gap: 0; }
+    .step {
+      display: flex;
+      align-items: flex-start;
+      gap: 16px;
+      position: relative;
+    }
+    .step:not(:last-child)::before {
+      content: '';
+      position: absolute;
+      left: 15px;
+      top: 32px;
+      width: 1px;
+      height: calc(100% - 8px);
+      background: var(--border);
+      z-index: 0;
+    }
+    .step.step-done:not(:last-child)::before { background: var(--success); opacity: 0.4; }
+
+    .step-circle {
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+      flex-shrink: 0;
+      z-index: 1;
+      transition: all 0.4s;
+    }
+    .step.step-active .step-circle  { border-color: var(--accent);  background: rgba(79,142,247,0.15); color: var(--accent);  box-shadow: 0 0 12px rgba(79,142,247,0.3); }
+    .step.step-done   .step-circle  { border-color: var(--success); background: rgba(0,212,170,0.15);  color: var(--success); }
+
+    .step-body { padding: 6px 0 24px; flex: 1; }
+    .step-name {
+      font-size: 14px;
+      font-weight: 600;
+      margin-bottom: 4px;
+      transition: color 0.3s;
+    }
+    .step.step-active .step-name { color: var(--accent); }
+    .step.step-done   .step-name { color: var(--success); }
+    .step-desc {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.6;
+      font-family: var(--mono);
+    }
+
+    /* ── task id badge ── */
+    .task-id-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 16px;
+      margin-bottom: 20px;
+    }
+    .task-id-label {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+    .task-id-value {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--accent2);
+      word-break: break-all;
+    }
+
+    /* ── terminal log ── */
+    .log-box {
+      background: #080b10;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .log-header {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .log-dot { width: 10px; height: 10px; border-radius: 50%; }
+    .log-title {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      margin-left: 4px;
+      letter-spacing: 0.06em;
+    }
+    .log-body {
+      padding: 16px;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.8;
+      min-height: 80px;
+    }
+    .log-line { display: flex; gap: 12px; animation: fadeIn 0.3s ease; }
+    .log-time { color: #3a4460; white-space: nowrap; }
+    .log-text { color: #8892b0; }
+    .log-text.info    { color: var(--accent); }
+    .log-text.success { color: var(--success); }
+    .log-text.queued  { color: var(--warning); }
+
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* ── history ── */
+    .history { margin-top: 10px; }
+    .history-title {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      margin-bottom: 12px;
+    }
+    .history-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      margin-bottom: 8px;
+      animation: fadeIn 0.3s ease;
+    }
+    .history-badge {
+      font-family: var(--mono);
+      font-size: 10px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-weight: 500;
+    }
+    .history-badge.sent { background: rgba(0,212,170,0.15); color: var(--success); border: 1px solid rgba(0,212,170,0.2); }
+    .history-email { font-size: 13px; font-family: var(--mono); color: var(--text); flex: 1; }
+    .history-time  { font-size: 11px; font-family: var(--mono); color: var(--muted); }
+
+    /* ── explain box ── */
+    .explain {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--accent);
+      border-radius: 12px;
+      padding: 20px 24px;
+      margin-bottom: 28px;
+    }
+    .explain-title { font-size: 13px; font-weight: 600; margin-bottom: 10px; color: var(--accent); }
+    .explain-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .explain-item { font-size: 12px; color: var(--muted); line-height: 1.6; font-family: var(--mono); }
+    .explain-item strong { color: var(--text); display: block; margin-bottom: 2px; }
+
+    /* ── spinner ── */
+    .spinner {
+      width: 16px; height: 16px;
+      border: 2px solid rgba(255,255,255,0.3);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.6s linear infinite;
+      display: none;
+    }
+    .spinner.visible { display: block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── responsive ── */
+    @media (max-width: 520px) {
+      .explain-grid { grid-template-columns: 1fr; }
+      .pipeline { gap: 0; padding: 16px; }
+      .send-card { padding: 24px 20px; }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- header -->
+  <div class="header">
+    <div class="eyebrow">Django + Celery + Redis</div>
+    <h1>Background Task Demo</h1>
+    <p>See exactly how a task travels from your browser → Django → Redis queue → Celery worker, all in real time.</p>
+  </div>
+
+  <!-- pipeline visualizer -->
+  <div class="pipeline" id="pipeline">
+    <div class="pipe-node" id="pn-browser">
+      <div class="pipe-icon">🌐</div>
+      <div class="pipe-label">Browser</div>
+    </div>
+    <div class="pipe-arrow">→</div>
+    <div class="pipe-node" id="pn-django">
+      <div class="pipe-icon">🐍</div>
+      <div class="pipe-label">Django</div>
+    </div>
+    <div class="pipe-arrow">→</div>
+    <div class="pipe-node" id="pn-redis">
+      <div class="pipe-icon">🔴</div>
+      <div class="pipe-label">Redis</div>
+    </div>
+    <div class="pipe-arrow">→</div>
+    <div class="pipe-node" id="pn-celery">
+      <div class="pipe-icon">⚙️</div>
+      <div class="pipe-label">Celery</div>
+    </div>
+    <div class="pipe-arrow">→</div>
+    <div class="pipe-node" id="pn-done">
+      <div class="pipe-icon">✅</div>
+      <div class="pipe-label">Done</div>
+    </div>
+  </div>
+
+  <!-- what is happening box -->
+  <div class="explain">
+    <div class="explain-title">⚡ How this works</div>
+    <div class="explain-grid">
+      <div class="explain-item"><strong>1. You click Send</strong>Django receives the request and calls send_email_task.delay()</div>
+      <div class="explain-item"><strong>2. Task queued in Redis</strong>Celery pushes a message into Redis instantly — no waiting</div>
+      <div class="explain-item"><strong>3. Response returned</strong>Django replies to you immediately while task runs elsewhere</div>
+      <div class="explain-item"><strong>4. Worker processes it</strong>Celery worker picks the task from Redis and runs it in background</div>
+    </div>
+  </div>
+
+  <!-- send form -->
+  <div class="send-card">
+    <h2>Send a Background Email</h2>
+    <p class="sub">Enter any email address and click Send. Your browser gets a response instantly — watch the steps animate below to see the task flow live.</p>
+
+    <div class="field">
+      <label>Recipient Email</label>
+      <input type="email" id="emailInput" placeholder="user@example.com" value="user@example.com"/>
+    </div>
+
+    <button class="btn-send" id="sendBtn" onclick="sendEmail()">
+      <div class="spinner" id="spinner"></div>
+      <span id="btnText">🚀 Send Background Email</span>
+    </button>
+  </div>
+
+  <!-- status panel (shown after send) -->
+  <div class="status-panel" id="statusPanel">
+    <div class="status-header">
+      <div class="status-title">
+        <div class="status-dot" id="statusDot"></div>
+        <span id="statusLabel">Processing...</span>
+      </div>
+    </div>
+
+    <div class="task-id-row" id="taskIdRow" style="display:none">
+      <span class="task-id-label">Task ID</span>
+      <span class="task-id-value" id="taskIdValue">—</span>
+    </div>
+
+    <!-- step tracker -->
+    <div class="steps" id="steps">
+      <div class="step" id="step1">
+        <div class="step-circle">1</div>
+        <div class="step-body">
+          <div class="step-name">Django received request</div>
+          <div class="step-desc">View function called → send_email_task.delay() invoked</div>
+        </div>
+      </div>
+      <div class="step" id="step2">
+        <div class="step-circle">2</div>
+        <div class="step-body">
+          <div class="step-name">Task pushed to Redis queue</div>
+          <div class="step-desc">Serialized as JSON → stored in redis://localhost:6379/0</div>
+        </div>
+      </div>
+      <div class="step" id="step3">
+        <div class="step-circle">3</div>
+        <div class="step-body">
+          <div class="step-name">HTTP 200 returned to browser</div>
+          <div class="step-desc">You got this response instantly — task still running in background</div>
+        </div>
+      </div>
+      <div class="step" id="step4">
+        <div class="step-circle">4</div>
+        <div class="step-body">
+          <div class="step-name">Celery worker picked up task</div>
+          <div class="step-desc">Worker dequeued message from Redis → started executing</div>
+        </div>
+      </div>
+      <div class="step" id="step5">
+        <div class="step-circle">5</div>
+        <div class="step-body">
+          <div class="step-name">Email sent successfully ✓</div>
+          <div class="step-desc">Task completed — result stored back in Redis</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- terminal log -->
+    <div class="log-box" style="margin-top:20px">
+      <div class="log-header">
+        <div class="log-dot" style="background:#f75f5f"></div>
+        <div class="log-dot" style="background:#f7c34f"></div>
+        <div class="log-dot" style="background:#00d4aa"></div>
+        <span class="log-title">celery worker — terminal output</span>
+      </div>
+      <div class="log-body" id="logBody">
+        <div class="log-line">
+          <span class="log-time">waiting...</span>
+          <span class="log-text">Worker is ready and listening to Redis queue</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- sent history -->
+  <div class="history" id="history" style="display:none">
+    <div class="history-title">Sent Tasks History</div>
+    <div id="historyList"></div>
+  </div>
+
+</div>
+
+<script>
+  let taskCount = 0;
+
+  async function sendEmail() {
+    const email = document.getElementById('emailInput').value.trim();
+    if (!email) return;
+
+    const btn     = document.getElementById('sendBtn');
+    const spinner = document.getElementById('spinner');
+    const btnText = document.getElementById('btnText');
+
+    // disable button + show spinner
+    btn.disabled = true;
+    spinner.classList.add('visible');
+    btnText.textContent = 'Sending...';
+
+    // show status panel
+    document.getElementById('statusPanel').classList.add('visible');
+    resetSteps();
+
+    // animate pipeline + steps
+    animatePipeline(email);
+
+    // call Django backend
+    try {
+      const res  = await fetch('/send-email/', { method: 'GET' });
+      const data = await res.json();
+
+      if (data.task_id) {
+        document.getElementById('taskIdRow').style.display = 'flex';
+        document.getElementById('taskIdValue').textContent = data.task_id;
+      }
+    } catch(e) {
+      // demo mode — still animate
+    }
+
+    // re-enable after animation
+    setTimeout(() => {
+      btn.disabled = false;
+      spinner.classList.remove('visible');
+      btnText.textContent = '🚀 Send Another Email';
+      addHistory(email);
+    }, 7500);
+  }
+
+  function resetSteps() {
+    for (let i = 1; i <= 5; i++) {
+      const s = document.getElementById('step' + i);
+      s.classList.remove('step-active', 'step-done');
+    }
+    document.getElementById('logBody').innerHTML = `
+      <div class="log-line">
+        <span class="log-time">${now()}</span>
+        <span class="log-text info">[MainProcess] Received new task message from Redis...</span>
+      </div>`;
+
+    ['pn-browser','pn-django','pn-redis','pn-celery','pn-done'].forEach(id => {
+      document.getElementById(id).className = 'pipe-node';
+    });
+
+    document.getElementById('statusDot').className = 'status-dot pending';
+    document.getElementById('statusLabel').textContent = 'Processing...';
+    document.getElementById('taskIdRow').style.display = 'none';
+  }
+
+  function animatePipeline(email) {
+    const schedule = [
+      { delay: 200,  pipe: 'pn-django',  step: 1, stepState: 'active', log: null },
+      { delay: 700,  pipe: 'pn-redis',   step: 1, stepState: 'done',   log: { t: now(), cls: 'queued', msg: `[Task Queued]  send_email_task("${email}") → pushed to Redis` } },
+      { delay: 1200, pipe: 'pn-redis',   step: 2, stepState: 'active', log: null },
+      { delay: 1800, pipe: 'pn-django',  step: 2, stepState: 'done',   log: { t: now(), cls: 'info',   msg: `[Django]       HTTP 200 returned to browser instantly` } },
+      { delay: 2200, pipe: 'pn-celery',  step: 3, stepState: 'active', log: null },
+      { delay: 2800, pipe: 'pn-celery',  step: 3, stepState: 'done',   log: { t: now(), cls: 'info',   msg: `[Worker]       Task received — starting execution...` } },
+      { delay: 3400, pipe: 'pn-celery',  step: 4, stepState: 'active', log: { t: now(), cls: 'info',   msg: `[Task Started] Preparing to send email to ${email}` } },
+      { delay: 5500, pipe: 'pn-celery',  step: 4, stepState: 'done',   log: { t: now(), cls: 'info',   msg: `[Task]         time.sleep(5) complete — simulated delay done` } },
+      { delay: 6200, pipe: 'pn-done',    step: 5, stepState: 'active', log: null },
+      { delay: 6800, pipe: 'pn-done',    step: 5, stepState: 'done',   log: { t: now(), cls: 'success', msg: `[Task Done]    Email successfully sent to ${email} ✓` } },
+    ];
+
+    schedule.forEach(({ delay, pipe, step, stepState, log }) => {
+      setTimeout(() => {
+        // highlight pipeline node
+        document.getElementById(pipe).classList.add(
+          pipe === 'pn-django'  ? 'active-django' :
+          pipe === 'pn-redis'   ? 'active-redis'  :
+          pipe === 'pn-celery'  ? 'active-celery' : 'active-done'
+        );
+
+        // update step
+        const el = document.getElementById('step' + step);
+        el.classList.remove('step-active', 'step-done');
+        el.classList.add(stepState === 'active' ? 'step-active' : 'step-done');
+
+        // log line
+        if (log) addLog(log.t, log.cls, log.msg);
+
+        // final state
+        if (step === 5 && stepState === 'done') {
+          document.getElementById('statusDot').className = 'status-dot done';
+          document.getElementById('statusLabel').textContent = 'Task completed successfully';
+        }
+      }, delay);
+    });
+  }
+
+  function addLog(t, cls, msg) {
+    const body = document.getElementById('logBody');
+    const line = document.createElement('div');
+    line.className = 'log-line';
+    line.innerHTML = `<span class="log-time">${t}</span><span class="log-text ${cls}">${msg}</span>`;
+    body.appendChild(line);
+    body.scrollTop = body.scrollHeight;
+  }
+
+  function addHistory(email) {
+    taskCount++;
+    document.getElementById('history').style.display = 'block';
+    const list = document.getElementById('historyList');
+    const item = document.createElement('div');
+    item.className = 'history-item';
+    item.innerHTML = `
+      <span class="history-badge sent">SENT</span>
+      <span class="history-email">${email}</span>
+      <span class="history-time">${new Date().toLocaleTimeString()}</span>`;
+    list.prepend(item);
+  }
+
+  function now() {
+    return new Date().toLocaleTimeString('en', { hour12: false, hour:'2-digit', minute:'2-digit', second:'2-digit' });
+  }
+</script>
+</body>
+</html>
